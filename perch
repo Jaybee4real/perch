@@ -7,7 +7,7 @@
 # Run `perch help` for usage.
 set -euo pipefail
 
-PERCH_VERSION="2.11.0"
+PERCH_VERSION="2.11.1"
 CONFIG="${PERCH_CONFIG:-$HOME/.config/perch/projects.conf}"
 FAVORITES="${PERCH_FAVORITES:-$HOME/.config/perch/favorites}"
 CATEGORIES="${PERCH_CATEGORIES:-$HOME/.config/perch/categories.conf}"
@@ -510,9 +510,6 @@ tell application "Terminal"
     do script theCmd in foundTab
     set custom title of foundTab to theTitle
     set selected of foundTab to true
-    try
-      set index of foundWin to 1
-    end try
     set targetWin to foundWin
   else
     set createFlag to "C"
@@ -528,7 +525,6 @@ tell application "Terminal"
       end try
     end if
   end if
-  activate
   set outB to ""
   try
     if targetWin is not missing value then

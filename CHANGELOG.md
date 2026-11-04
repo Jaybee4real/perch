@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.11.1
+
+### Fixed — launching a server no longer pulls you to its desktop
+- **Starting or restarting a server no longer brings Terminal to the front or raises its window.** perch updates the server's tab in place on its own desktop, so you stay on the desktop you were working on. Previously it activated Terminal, and with macOS's "switch to a Space with open windows" on, that carried you to the server's desktop every launch.
+
 ## 2.11.0
 
 ### Added — `perch services`
