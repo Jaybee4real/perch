@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.12.0
+
+### Changed — terminals live only on the portrait display, 6 per desktop
+- **`perch place` puts every Terminal window on the portrait display**, plain shells and untitled windows included. Nothing is left on the laptop or the landscape monitor.
+- **At most 6 terminals per desktop** (`PERCH_MAX_PER_DESKTOP`). A terminal whose mapped desktop is missing or full goes to the next portrait desktop with room.
+- **perch adds a desktop when every portrait desktop is full.** It clicks Mission Control's "add desktop" button on the portrait display, then places again. `perch place` never adds more than once per run; `perch-place-category nocreate` turns it off.
+- **`perch tidy` now arranges too.** It closes the idle tabs, then runs `perch place`. `perch tidy --dry` shows both what would close and where each terminal would go.
+- Autoplace uses the same rules on a new terminal and on a display change.
+
 ## 2.11.1
 
 ### Fixed — launching a server no longer pulls you to its desktop

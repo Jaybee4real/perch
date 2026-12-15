@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-# perch place category — group ALL open Terminal server windows by project TYPE
-# (metro/landing/web/admin/backend) onto their mapped portrait desktops per
-# ~/.config/perch/spaces.conf, INCLUDING unregistered "stray" terminals (categorized
-# by their marker pattern, the same way perch's categorize() does). Each target
-# desktop is tiled full-width, equal-height, stacked. The working desktop (portrait
-# desktop 1) and non-server terminals (plain shells) are left alone.
+# perch place category — put EVERY open Terminal window on the portrait display, grouped
+# by project type (metro/landing/web/admin/backend/other) per ~/.config/perch/spaces.conf,
+# at most PERCH_MAX_PER_DESKTOP (6) per desktop. A terminal whose desktop is missing or
+# full goes to the next portrait desktop with room; when none has room, a desktop is
+# added to the portrait display through Mission Control. Each desktop is tiled stacked.
 #   perch-place-category            move + tile
 #   perch-place-category dry        print the grouping, move nothing
 #   perch-place-category notile     move only, don't retile
+#   perch-place-category nocreate   never add desktops
 import subprocess, json, os, re, collections, sys, time
 
 HOME = os.path.expanduser("~")
@@ -128,24 +128,100 @@ for cat, spec in defaults.items():
     if sp:
         label_of_sp[sp] = cat
 
+MAX_PER_DESKTOP = int(os.environ.get("PERCH_MAX_PER_DESKTOP", "6"))
+server_desktops = [space["index"] for space in desks(pdisp)][1:]
+working_desktop = desks(pdisp)[0]["index"] if desks(pdisp) else None
+
 titles = terminal_titles()
+terminals = []
+for window in wins:
+    if window.get("app") != "Terminal" or window.get("is-minimized"):
+        continue
+    if window.get("subrole") not in (None, "AXStandardWindow"):
+        continue
+    title = titles.get(window["id"]) or (window.get("title") or "").strip()
+    marker = marker_of(title) if title else ""
+    known = bool(title) and (is_server(marker) or " - port:" in title)
+    category = categorize(marker) if known else "other"
+    spec = overrides.get(marker) or defaults.get(category) or defaults.get("other") or f"{pdisp}:2"
+    terminals.append((window, marker or "(shell)", category, spec))
+
+def ordinal(spec):
+    try:
+        return int(spec.split(":")[1])
+    except (IndexError, ValueError):
+        return 99
+
+terminals.sort(key=lambda item: (ordinal(item[3]), item[2], item[1], item[0]["id"]))
+
 assign = collections.defaultdict(list)
-for w in wins:
-    if w.get("app") != "Terminal":
+unplaced = []
+for window, marker, category, spec in terminals:
+    target = resolve(spec)
+    if target and disp_by_space.get(target) == pdisp and len(assign[target]) < MAX_PER_DESKTOP:
+        assign[target].append((window, marker, category))
+    else:
+        unplaced.append((window, marker, category))
+
+overflow = []
+for window, marker, category in unplaced:
+    target = next((space for space in server_desktops if len(assign[space]) < MAX_PER_DESKTOP), None)
+    if target is None:
+        overflow.append((window, marker, category))
         continue
-    title = titles.get(w["id"]) or (w.get("title") or "").strip()
-    if not title:
-        continue
-    marker = marker_of(title)
-    known = is_server(marker) or " - port:" in title
-    cat = categorize(marker) if known else "other"
-    spec = overrides.get(marker) or defaults.get(cat)
-    if not spec:
-        continue
-    sp = resolve(spec)
-    if not sp:
-        continue
-    assign[sp].append((w, marker, cat))
+    assign[target].append((window, marker, category))
+    label_of_sp.setdefault(target, category)
+
+def add_portrait_desktops(count):
+    frame = frame_by_disp[pdisp]
+    scr = f"""do shell script "open -a 'Mission Control'"
+delay 1.2
+set made to 0
+tell application "System Events" to tell process "Dock"
+  repeat with g in groups of group "Mission Control"
+    try
+      set bar to group "Spaces Bar" of g
+      set barX to item 1 of (position of bar as list)
+      if barX >= {int(frame["x"]) - 2} and barX <= {int(frame["x"]) + 2} then
+        set addButton to (first button of bar whose description is "add desktop")
+        repeat {count} times
+          click addButton
+          delay 0.6
+          set made to made + 1
+        end repeat
+        exit repeat
+      end if
+    end try
+  end repeat
+end tell
+delay 0.3
+tell application "System Events" to key code 53
+return made"""
+    result = subprocess.run(["osascript", "-e", scr], capture_output=True, text=True)
+    try:
+        return int(result.stdout.strip() or 0)
+    except ValueError:
+        return 0
+
+if overflow:
+    needed = -(-len(overflow) // MAX_PER_DESKTOP)
+    can_create = not DRY and "nocreate" not in sys.argv and "PERCH_PLACE_CREATED" not in os.environ
+    if DRY:
+        print(f"perch place category: would add {needed} desktop(s) to the portrait display"
+              f" for {len(overflow)} terminal(s) past {MAX_PER_DESKTOP} per desktop")
+    elif can_create:
+        made = add_portrait_desktops(needed)
+        if made:
+            print(f"perch place category: added {made} desktop(s) to the portrait display", flush=True)
+            time.sleep(1)
+            os.execve(sys.executable, [sys.executable] + sys.argv, dict(os.environ, PERCH_PLACE_CREATED="1"))
+        print("perch place category: could not add a desktop through Mission Control")
+    fallback = sorted(server_desktops, key=lambda space: len(assign[space])) or [working_desktop]
+    for index, item in enumerate(overflow):
+        target = fallback[index % len(fallback)]
+        if target is not None:
+            assign[target].append(item)
+            label_of_sp.setdefault(target, item[2])
 
 dev_sp = resolve(defaults.get("devices") or "")
 fs_spaces = {s["index"] for s in spaces if s.get("is-native-fullscreen")}

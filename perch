@@ -7,7 +7,7 @@
 # Run `perch help` for usage.
 set -euo pipefail
 
-PERCH_VERSION="2.11.1"
+PERCH_VERSION="2.12.0"
 CONFIG="${PERCH_CONFIG:-$HOME/.config/perch/projects.conf}"
 FAVORITES="${PERCH_FAVORITES:-$HOME/.config/perch/favorites}"
 CATEGORIES="${PERCH_CATEGORIES:-$HOME/.config/perch/categories.conf}"
@@ -85,7 +85,7 @@ USAGE
   perch groups                           list projects grouped by product cluster, with ports + status
   perch stop <project|port>              kill whatever holds that project's port
   perch clear                            clear text + scrollback of ALL Terminal tabs (Cmd+K, keeps servers running)
-  perch tidy [--dry]                     close every Terminal tab sitting idle; keeps anything still running
+  perch tidy [--dry]                     close every idle Terminal tab (keeps anything running), then perch place
   perch services [start|stop|log] [n]    background LaunchAgents (watchdogs, sync jobs, daemons) + their last log line
   perch killall                          stop every running registered server (by port)
   perch killall --close                  ...and close their Terminal tabs too
@@ -1046,7 +1046,7 @@ OSA
 # process running. Two passes on purpose: Terminal silently REFUSES to close a tab whose
 # shell is alive (it reports success and closes nothing), so pass 1 exits those shells
 # and pass 2 closes the windows left with nothing running.
-cmd_tidy() {
+tidy_close() {
   local dry=0 arg
   for arg in "$@"; do
     case "$arg" in --dry|dry|-n|--dry-run) dry=1 ;; esac
@@ -1127,6 +1127,20 @@ return n as string
 OSA
 )"
   echo "[perch] tidy: closed ${closed:-0} idle tab(s), kept $busy running"
+}
+
+cmd_tidy() {
+  local arg dry=0
+  for arg in "$@"; do
+    case "$arg" in --dry|dry|-n|--dry-run) dry=1 ;; esac
+  done
+  tidy_close "$@"
+  yabai_available || return 0
+  if [ "$dry" = "1" ]; then
+    python3 "$HOME/.local/bin/perch-place-category" dry
+  else
+    cmd_place
+  fi
 }
 
 # Background LaunchAgents (watchdogs, sync jobs, local daemons) alongside the dev
@@ -2447,6 +2461,9 @@ USAGE
                             Ignores categories; rescues terminals stranded among your other apps.
 
 Desktop assignments come from ~/.config/perch/spaces.conf (by category or per-marker).
+Every terminal goes to the portrait display, at most 6 per desktop (PERCH_MAX_PER_DESKTOP).
+A terminal whose desktop is missing or full goes to the next portrait desktop with room;
+when none has room, perch adds a desktop to the portrait display through Mission Control.
 Toggle behavior with `perch set placement` and `perch set tile`.
 EOF
     ;;
@@ -2593,11 +2610,11 @@ which a plain `clear` can't do while a server holds the shell).
 EOF
     ;;
     tidy|tidyup|closeidle) cat <<'EOF'
-perch tidy — close every Terminal tab that is sitting at an idle prompt.
+perch tidy — close every idle Terminal tab, then arrange the rest.
 
 USAGE
-  perch tidy                list what would go, then close the idle tabs
-  perch tidy --dry          list only, close nothing
+  perch tidy                close the idle tabs, then run `perch place`
+  perch tidy --dry          list what would close and where each terminal would go; change nothing
 
 A tab counts as idle when Terminal reports no process running in it, so a server
 still serving is never touched. Dead perch tabs (the server exited, the shell came
