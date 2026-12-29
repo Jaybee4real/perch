@@ -273,13 +273,17 @@ primary_lan_ip() {
   printf '%s' "$ip"
 }
 
+# Without LISTEN, lsof also returns every client connected to the port (an emulator, a browser).
+listening_pids() { lsof -nP -ti tcp:"$1" -sTCP:LISTEN 2>/dev/null || true; }
+is_listening() { [ -n "$(listening_pids "$1")" ]; }
+
 # --- health checks -----------------------------------------------------------
 # A server is "healthy" once something is listening on its port. Port-less
 # projects (flutter etc.) can't be probed, so they count as healthy.
 is_healthy() {
   local port="$1"
   [ "$port" = "-" ] && return 0
-  lsof -ti tcp:"$port" >/dev/null 2>&1
+  is_listening "$port"
 }
 
 # Poll until the port is listening. wait_healthy <port> [timeout_secs]. 0=up, 1=timeout.
@@ -310,7 +314,7 @@ project_url() {
 free_port() {
   local port="$1" pids
   [ "$port" = "-" ] && return 0
-  pids="$(lsof -ti tcp:"$port" 2>/dev/null || true)"
+  pids="$(listening_pids "$port")"
   if [ -n "$pids" ]; then
     # shellcheck disable=SC2086
     kill -9 $pids 2>/dev/null || true
@@ -669,7 +673,7 @@ cmd_stop() {
     exit 1
   fi
   local pids
-  pids="$(lsof -ti tcp:"$port" 2>/dev/null || true)"
+  pids="$(listening_pids "$port")"
   if [ -z "$pids" ]; then
     echo "[perch] nothing running on port $port"
   else
@@ -798,7 +802,7 @@ cmd_pick() {
       fi
       if [ "${SEL[$i]}" = "1" ]; then box="[\033[32mx\033[0m]"; else box="[ ]"; fi
       status=""
-      if [ "${PORTS[$i]}" != "-" ] && lsof -ti tcp:"${PORTS[$i]}" >/dev/null 2>&1; then status="\033[33m● up\033[0m"; fi
+      if [ "${PORTS[$i]}" != "-" ] && is_listening "${PORTS[$i]}"; then status="\033[33m● up\033[0m"; fi
       printf '   %b %2d. %-27s \033[2m:%-5s\033[0m %b\n' "$box" "$disp" "${NAMES[$i]}" "${PORTS[$i]}" "$status"
       disp=$((disp+1))
     done
@@ -811,7 +815,7 @@ cmd_pick() {
       q|quit|cancel) echo "  cancelled"; return 1 ;;
       all) for i in $(seq 0 $((n-1))); do SEL[$i]=1; done ;;
       none) for i in $(seq 0 $((n-1))); do SEL[$i]=0; done ;;
-      up) for i in $(seq 0 $((n-1))); do if [ "${PORTS[$i]}" != "-" ] && lsof -ti tcp:"${PORTS[$i]}" >/dev/null 2>&1; then SEL[$i]=1; fi; done ;;
+      up) for i in $(seq 0 $((n-1))); do if [ "${PORTS[$i]}" != "-" ] && is_listening "${PORTS[$i]}"; then SEL[$i]=1; fi; done ;;
       *)
         for tok in $line; do
           case "$tok" in
@@ -903,7 +907,7 @@ cmd_fav_list() {
       IFS='|' read -r port dir cmd <<<"$entry"
       cat="$(categorize "$canon" "$port")"
       status='.'
-      if [ "$port" != "-" ] && lsof -ti tcp:"$port" >/dev/null 2>&1; then status='up'; up=$((up+1)); fi
+      if [ "$port" != "-" ] && is_listening "$port"; then status='up'; up=$((up+1)); fi
       printf '  %-26s %-6s %-7s %-9s %s\n' "$fav" "$port" "$status" "$cat" "$cmd"
     else
       printf '  %-26s %-6s %-7s %-9s %s\n' "$fav" '-' 'stale' '-' '(not in registry)'
@@ -996,7 +1000,7 @@ cmd_killall() {
   local i pids killed=0
   for i in $(seq 0 $((n-1))); do
     [ "${PORTS[$i]}" = "-" ] && continue
-    pids="$(lsof -ti tcp:"${PORTS[$i]}" 2>/dev/null || true)"
+    pids="$(listening_pids "${PORTS[$i]}")"
     if [ -n "$pids" ]; then
       # shellcheck disable=SC2086
       kill -9 $pids 2>/dev/null || true
@@ -1458,13 +1462,13 @@ cmd_gui() {
   real="$(perch_realpath)"; dir="$(cd -P "$(dirname "$real")" >/dev/null 2>&1 && pwd)"; py="$dir/perch-gui.py"
   case "$sub" in
     stop|off)
-      pids="$(lsof -ti tcp:"$port" 2>/dev/null || true)"
+      pids="$(listening_pids "$port")"
       if [ -n "$pids" ]; then kill $pids 2>/dev/null || true; echo "[perch] gui stopped (port $port)"; else echo "[perch] gui not running"; fi
       ;;
     *)
       [ -f "$py" ] || { echo "perch: gui script not found at $py" >&2; exit 1; }
       command -v python3 >/dev/null 2>&1 || { echo "perch: python3 required for the gui" >&2; exit 1; }
-      if ! lsof -ti tcp:"$port" >/dev/null 2>&1; then
+      if ! is_listening "$port"; then
         PERCH_BIN="$real" PERCH_GUI_PORT="$port" PERCH_CONFIG="$CONFIG" PERCH_FAVORITES="$FAVORITES" \
         PERCH_SETTINGS="$SETTINGS" PERCH_SPACES="$SPACES" \
           nohup python3 "$py" >/dev/null 2>&1 &
@@ -1655,7 +1659,7 @@ cmd_groups() {
   while IFS='|' read -r name port dir cmd; do
     case "$name" in ''|\#*) continue ;; esac
     g="${name%%-*}"; status='.'
-    if [ "$port" != "-" ] && lsof -ti tcp:"$port" >/dev/null 2>&1; then status='up'; fi
+    if [ "$port" != "-" ] && is_listening "$port"; then status='up'; fi
     printf '%s\t%s\t%s\t%s\n' "$g" "$name" "$port" "$status" >> "$tmp"
   done < <(config_lines)
   sort -o "$tmp" "$tmp"
@@ -1904,7 +1908,7 @@ cmd_reap() {
   local name port dir cmd pid found=0
   while IFS='|' read -r name port dir cmd; do
     [ "$port" = "-" ] && continue
-    pid="$(lsof -ti tcp:"$port" -sTCP:LISTEN 2>/dev/null | head -1)"
+    pid="$(listening_pids "$port" | head -1)"
     [ -n "$pid" ] || continue
     local walk="$pid" attached=0 guard=0 tv
     while [ -n "$walk" ] && [ "$walk" != "1" ] && [ "$walk" != "0" ] && [ "$guard" -lt 12 ]; do
@@ -1915,7 +1919,7 @@ cmd_reap() {
     if [ "$attached" = "0" ]; then
       found=$((found+1))
       echo "  orphan: $name -> port $port (pid $pid, $(basename "$dir")) - running in no perch tab"
-      if [ "$dry" = "0" ]; then lsof -ti tcp:"$port" -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null; echo "    -> reaped"; fi
+      if [ "$dry" = "0" ]; then listening_pids "$port" | xargs kill -9 2>/dev/null; echo "    -> reaped"; fi
     fi
   done < <(config_lines)
   [ -x "$EMU_BIN" ] && emu_adopt "" "$dry"

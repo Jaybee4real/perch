@@ -19,6 +19,10 @@
 - **The panel shows 3 running servers.** "View all" slides to the full list with search by name, port or type.
 - **Start a project, Terminals, and any list of more than 3 agents or apps** open the same way instead of expanding in place. The Back button at the top left, or Esc, returns.
 
+### Fixed — freeing a port no longer kills what's connected to it
+- Restarting or stopping a server force-killed every process with a connection to its port, such as the Android emulator or a browser showing the page. Only the process listening on the port is stopped now, in launch, `stop`, `killall`, `gui stop` and `reap`.
+- A server is "up" only when something listens on its port. A client left behind no longer counts.
+
 ### Fixed — the menu bar app no longer goes blank after an update
 - macOS asks for access to your Documents folder again whenever the app's signature changes, and perch waits until you answer. `perch set sign "<identity>"` signs the app with your own certificate, so it asks once.
 - While it waits, the panel says so, and commands no longer pile up behind the question.

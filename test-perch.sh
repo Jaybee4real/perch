@@ -51,4 +51,25 @@ check "the panel stays on the laptop"  "$(cmd_set laptop)"                      
 cmd_set laptop off >/dev/null
 check "the laptop lock turns off"      "$(cmd_set laptop)"                                "off"
 
+PORT_TEST=47613
+python3 -c "
+import socket, time
+server = socket.socket(); server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(('127.0.0.1', $PORT_TEST)); server.listen()
+held = server.accept(); time.sleep(60)" & server_pid=$!
+python3 -c "
+import socket, time
+for _ in range(50):
+    try: client = socket.create_connection(('127.0.0.1', $PORT_TEST)); break
+    except OSError: time.sleep(0.1)
+time.sleep(60)" & client_pid=$!
+for _ in $(seq 50); do [ "$(lsof -nP -ti tcp:$PORT_TEST | sort -u | wc -l | tr -d ' ')" = "2" ] && break; sleep 0.1; done
+alive() { if kill -0 "$1" 2>/dev/null; then echo alive; else echo dead; fi; }
+check "only the server counts as listening" "$(listening_pids $PORT_TEST)"                "$server_pid"
+free_port $PORT_TEST >/dev/null; wait "$server_pid" 2>/dev/null
+check "freeing a port stops the server" "$(alive "$server_pid")"                          "dead"
+check "a connected client survives"    "$(alive "$client_pid")"                           "alive"
+check "a leftover client isn't 'up'"   "$(is_listening $PORT_TEST && echo up || echo down)" "down"
+kill "$client_pid" 2>/dev/null; wait "$client_pid" 2>/dev/null
+
 [ "$fail" = "0" ] && { echo "ALL PASS"; exit 0; } || { echo "SOME FAILED"; exit 1; }
