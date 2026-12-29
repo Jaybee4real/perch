@@ -7,7 +7,7 @@
 # Run `perch help` for usage.
 set -euo pipefail
 
-PERCH_VERSION="2.12.0"
+PERCH_VERSION="2.13.0"
 CONFIG="${PERCH_CONFIG:-$HOME/.config/perch/projects.conf}"
 FAVORITES="${PERCH_FAVORITES:-$HOME/.config/perch/favorites}"
 CATEGORIES="${PERCH_CATEGORIES:-$HOME/.config/perch/categories.conf}"
@@ -38,7 +38,8 @@ USAGE
   perch open [project]                   open the project's localhost URL in your browser
   perch url [project]                    print its network + localhost URLs (+ a QR to scan on your phone)
   perch completion [zsh|bash]            print a shell-completion script (see: perch completion help)
-  perch <marker> <dir> <port> <command>  launch anything ad-hoc (port "-" to skip the port kill)
+  perch <marker> <dir> <port> <command>  launch a server ad-hoc in its own tab. Port "-" with a non-server name
+                                         (a build, a script) is temporary: logged, and its tab closes when it ends
   perch fav                              interactive multi-select picker; saves + launches favorites
   perch fav go                           launch your saved favorites (no menu)
   perch fav set <name...>                replace favorites with the given projects
@@ -54,7 +55,7 @@ USAGE
   perch park                             minimize windows (terminals + pinned apps) a disconnected monitor dumped onto the laptop display
   perch unpark                           restore parked windows and re-place them on their display
   perch reap [--dry]                     kill servers on a registered port running in NO perch tab (orphans)
-  perch bar [open|build|on|off|stop]     menu bar (toolbar) app: start/restart/place projects + live net speed from the menu bar
+  perch bar [open|build|on|off|stop]     Perch in the menu bar: start/restart/place projects + live net speed from the menu bar
   perch apps [list|add|remove|capture]   also pin OTHER apps (Chrome, Slack…) to a display:space; place + park cover them
   perch apps add "App" <d:s> full        ...and size it to fill that display on every place
   perch apps park "<App>" on|off         exempt one app from parking — off = it stays in place when a monitor disconnects
@@ -63,7 +64,7 @@ USAGE
   perch emu [list]                       AVDs: running/stopped, perched or ORPHAN, DNS in use
   perch emu <avd>                        start in tab emu-<avd> (adopts it if it's running orphaned)
   perch emu adopt [avd]                  move orphan emulators into perch tabs (perch reap does this too)
-  perch emu stop <avd>                   graceful stop, keeps Quick Boot state
+  perch emu stop <avd>                   graceful stop (no Quick Boot snapshot is saved)
 
   AGENTS (herd coding agents — tmux-backed, survive closing Terminal)
   perch agent <name> [dir] [command]     launch/reuse a coding agent (default command = first installed: claude, codex, …)
@@ -429,8 +430,45 @@ if 1<=ord<=len(sp): print(sp[ord-1]["index"])
   esac
 }
 
+# Permanent tabs are servers: a port, a registered project, or a server-style name.
+# Everything else (builds, installs, one-off scripts, emulators) is temporary.
+is_permanent() {
+  [ "$2" = "-" ] || return 0
+  lookup "$1" >/dev/null && return 0
+  case "$1" in
+    metro|*-metro|*-api|*-backend|*-web|*-website|*-admin|*-admin-panel|*-dashboard|*-landing|*-landing-page|*-portfolio) return 0 ;;
+  esac
+  return 1
+}
+
+close_finished_tab() {
+  local marker_esc; marker_esc="$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+  /usr/bin/osascript >/dev/null 2>&1 <<OSA
+tell application "Terminal"
+  repeat 20 times
+    delay 0.5
+    repeat with i from (count of windows) to 1 by -1
+      try
+        if (count of tabs of window i) is 1 and custom title of tab 1 of window i is "$marker_esc" and (count of processes of tab 1 of window i) is 0 then
+          close window i saving no
+          return
+        end if
+      end try
+    end repeat
+  end repeat
+end tell
+OSA
+}
+
+# Runs as the tab's last process. The closer must outlive the tab's shell and hold no
+# claim on its tty: Terminal silently refuses to close a tab with a live process.
+finish_temporary_tab() {
+  /usr/bin/perl -MPOSIX -e 'fork and exit; POSIX::setsid(); exec @ARGV' \
+    "$(perch_realpath)" _close_finished "$1" </dev/null >/dev/null 2>&1
+}
+
 launch() {
-  local marker="$1" dir="$2" port="$3" cmd="$4"
+  local marker="$1" dir="$2" port="$3" cmd="$4" temporary="${5:-0}"
   dir="$(expand_path "$dir")"
   cmd="$(expand_path "$cmd")"
   [ -d "$dir" ] || { echo "perch: directory not found: $dir" >&2; exit 1; }
@@ -452,6 +490,10 @@ launch() {
       run="cd \"$dir\" && clear && $cmd 2>&1 | tee -a \"$lf\""
       ;;
   esac
+  if [ "$temporary" = "1" ]; then
+    mkdir -p "$LOGS"
+    run="cd \"$dir\" && clear && { ( $cmd ); echo \"[perch] $marker finished, exit \$?\"; } 2>&1 | tee \"$LOGS/$marker.log\"; exec \"$(perch_realpath)\" _finish_temporary \"$marker\""
+  fi
   esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
   # The tab's shown title = marker + port (so you can see which server + which port).
   # The marker stays the stable key for reuse; the port is a " - port:N" suffix.
@@ -507,6 +549,12 @@ tell application "Terminal"
   set targetWin to missing value
   set createFlag to "R"
   if foundTab is not missing value then
+    if busy of foundTab then
+      try
+        set busyTty to (tty of foundTab) as text
+        do shell script "t=" & quoted form of busyTty & "; t=\${t#/dev/}; for p in \$(ps -t \$t -o pid=,comm= | awk '\$2 !~ /^-?(zsh|bash|sh)\$/ && \$2 !~ /login\$/ {print \$1}'); do kill -9 \$p 2>/dev/null; done; sleep 1"
+      end try
+    end if
     do script theCmd in foundTab
     set custom title of foundTab to theTitle
     set selected of foundTab to true
@@ -573,6 +621,7 @@ OSA
   else
     echo "[perch] '$marker' → $cmd"
   fi
+  [ "$temporary" = "1" ] && echo "[perch] temporary: its tab closes when it finishes; output and exit code → $LOGS/$marker.log"
 
   if [ "${WAIT_HEALTHY:-0}" = "1" ] && [ "$port" != "-" ]; then
     printf "[perch] waiting for :%s to come up… " "$port"
@@ -1366,7 +1415,8 @@ cmd_set() {
     echo "  placement = $(pget placement on)    # assign windows to desktops (needs yabai)"
     echo "  tile      = $(pget tile on)    # full-width, stacked tiling on each desktop"
     echo "  park      = $(pget park on)    # park windows a monitor unplug dumps onto the laptop (needs yabai)"
-    echo "toggle with: perch set placement off   |   perch set tile off   |   perch set park off"
+    echo "  login     = $(bar_login)    # open Perch in the menu bar at login"
+    echo "toggle with: perch set placement off   |   perch set tile off   |   perch set park off   |   perch set login on"
     return 0
   fi
   local key="$1" val="${2:-}"
@@ -1377,7 +1427,15 @@ cmd_set() {
         on|off) pset "$key" "$val"; echo "[perch] $key = $val" ;;
         *) echo "usage: perch set $key <on|off>" >&2; exit 1 ;;
       esac ;;
-    *) echo "perch: unknown setting '$key' (placement|tile|park)" >&2; exit 1 ;;
+    login)
+      case "$val" in
+        "") bar_login ;;
+        on) cmd_bar on ;;
+        off) bar_login_off; echo "[perch] login = off" ;;
+        ask) ask_login ;;
+        *) echo "usage: perch set login <on|off>" >&2; exit 1 ;;
+      esac ;;
+    *) echo "perch: unknown setting '$key' (placement|tile|park|login)" >&2; exit 1 ;;
   esac
 }
 
@@ -1465,7 +1523,7 @@ ensure_spaces_seeded() {
   seed_spaces >/dev/null 2>&1 || true
 }
 
-cmd_setup() {
+setup_displays() {
   if ! command -v yabai >/dev/null 2>&1; then
     echo "[perch] yabai isn't installed — desktop placement is optional and will be skipped."
     echo "        to enable it: brew install koekeishiya/formulae/yabai && yabai --start-service"
@@ -1485,6 +1543,11 @@ cmd_setup() {
   else
     echo "[perch] auto-detect needs python3 + a running yabai."
   fi
+}
+
+cmd_setup() {
+  setup_displays
+  ask_login
 }
 
 cmd_doctor() {
@@ -1518,7 +1581,11 @@ cmd_doctor() {
     fix 'open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"'
   fi
 
-  row "$ok" "settings" "placement=$(pget placement on), tile=$(pget tile on)"
+  row "$ok" "settings" "placement=$(pget placement on), tile=$(pget tile on), login=$(bar_login)"
+
+  if [ ! -d "$BAR_APP" ]; then row "$warn" "menu bar app" "not built yet"; fix "perch bar"
+  elif [ "$(bar_version)" != "$PERCH_VERSION" ]; then row "$warn" "menu bar app" "version $(bar_version), perch is $PERCH_VERSION"; fix "perch bar update"
+  else row "$ok" "menu bar app" "$(bar_version) · $(pgrep -x Perch >/dev/null 2>&1 && echo running || echo 'not running')"; fi
 
   local pc fc
   pc="$(config_lines 2>/dev/null | grep -c . || true)"; pc="${pc:-0}"
@@ -1805,7 +1872,7 @@ def ordinal(disp,space):
     lst=order.get(disp,[])
     return lst.index(space)+1 if space in lst else None
 seen={}
-SKIP={"Terminal","PerchBar","Simulator","Window Server","Control Center","Notification Center","Dock","loginwindow","MobileDeviceUpdater","CoreSimulator"}
+SKIP={"Terminal","Perch","PerchBar","Simulator","Window Server","Control Center","Notification Center","Dock","loginwindow","MobileDeviceUpdater","CoreSimulator"}
 for w in ws:
     app=w.get("app")
     if not app or app in SKIP or app in seen: continue
@@ -1897,15 +1964,18 @@ cmd_park() {
   done < <(apps_lines)
   echo "[perch] parked $n window(s) displaced onto the main display ($(grep -c . "$PARKED" 2>/dev/null || echo 0) tracked)"
 }
+display_connected() { yabai -m query --displays --display "$1" >/dev/null 2>&1; }
 # Restore parked windows whose mapped display is back; keep the rest tracked.
 # Safe to run on any signal: nothing is restored while its monitor is still gone.
+# The check is the display, not the desktop: a monitor can return with fewer desktops,
+# and `perch place` then gathers the restored windows on the desktops still shared.
 unpark_windows() {
   [ -s "$PARKED" ] || { printf '0'; return 0; }
   local name wid spec n=0 tmp
   tmp="$(mktemp)"
   while IFS='|' read -r name wid spec; do
     [ -n "$wid" ] || continue
-    if [ -n "$(resolve_space "$spec" 2>/dev/null || true)" ]; then
+    if display_connected "${spec%%:*}"; then
       yabai -m window --deminimize "$wid" >/dev/null 2>&1 && n=$((n+1))
     else
       printf '%s|%s|%s\n' "$name" "$wid" "$spec" >> "$tmp"
@@ -1968,14 +2038,14 @@ emu_tab_of_pid() {
     walk="$(ps -o ppid= -p "$walk" 2>/dev/null | tr -d ' ')"; guard=$((guard+1))
   done
 }
-emu_launch() { launch "emu-$1" "$HOME" "-" "$EMU_BIN -avd $1 -no-audio -dns-server $EMU_DNS"; }
+emu_launch() { launch "emu-$1" "$HOME" "-" "$EMU_BIN -avd $1 -no-audio -no-snapshot-save -dns-server $EMU_DNS" 1; }
 emu_stop() {
   local avd="$1" s p i; s="$(emu_serial "$avd")"; p="$(emu_pid "$avd")"
   [ -n "$p" ] || { echo "[perch] $avd is not running"; return 0; }
   if [ -n "$s" ]; then "$(adb_bin)" -s "$s" emu kill >/dev/null 2>&1; else kill "$p" 2>/dev/null; fi
   for i in $(seq 1 45); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
   kill -0 "$p" 2>/dev/null && { echo "[perch] $avd did not stop cleanly" >&2; return 1; }
-  echo "[perch] stopped $avd (Quick Boot state saved)"
+  echo "[perch] stopped $avd"
 }
 emu_is_perched() { [ "$(emu_tab_of_pid "$(emu_pid "$1")" "$2")" = "emu-$1" ]; }
 # adopt orphaned (running, but not in their emu-<avd> perch tab) emulators; dry=1 only reports
@@ -2018,7 +2088,7 @@ cmd_emu() {
       echo "usage: perch emu [list]          AVDs with state, perch tab (or ORPHAN) and DNS"
       echo "       perch emu <avd>           start it in perch tab emu-<avd> (adopts it if running orphaned)"
       echo "       perch emu adopt [avd]     move running orphan emulators into their perch tab"
-      echo "       perch emu stop <avd>      graceful stop (keeps Quick Boot state)"
+      echo "       perch emu stop <avd>      graceful stop (no Quick Boot snapshot is saved)"
       echo "  every perched emulator gets -dns-server $EMU_DNS (override with PERCH_EMU_DNS)" ;;
     *)
       emu_avds | grep -qxF "$sub" || { echo "perch: no AVD named '$sub'. AVDs: $(emu_avds | tr '\n' ' ')" >&2; return 1; }
@@ -2219,16 +2289,51 @@ cmd_agent() {
 
 # ---------- bar: native menu bar (toolbar) app ----------
 bar_agent() { printf '%s' "$HOME/Library/LaunchAgents/dev.perch.menubar.plist"; }
+BAR_APP="/Applications/Perch.app"
+bar_version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$BAR_APP/Contents/Info.plist" 2>/dev/null || true; }
+bar_login() { if [ -f "$(bar_agent)" ]; then echo on; else echo off; fi; }
+bar_login_on() {
+  mkdir -p "$(dirname "$(bar_agent)")"
+  cat > "$(bar_agent)" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>dev.perch.menubar</string>
+  <key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>$BAR_APP</string></array>
+  <key>RunAtLoad</key><true/>
+</dict></plist>
+PL
+  launchctl unload "$(bar_agent)" >/dev/null 2>&1 || true
+  launchctl load "$(bar_agent)" >/dev/null 2>&1 || true
+}
+bar_login_off() {
+  launchctl unload "$(bar_agent)" >/dev/null 2>&1 || true
+  rm -f "$(bar_agent)"
+}
+ask_login() {
+  [ "$(bar_login)" = "off" ] || return 0
+  if [ ! -t 0 ] || [ ! -t 1 ]; then
+    echo "[perch] to open Perch in the menu bar at login: perch set login on"
+    return 0
+  fi
+  local answer
+  printf '[perch] Open Perch in the menu bar every time you log in? [Y/n] '
+  read -r answer || answer=n
+  case "$answer" in
+    ""|[Yy]*) cmd_bar on ;;
+    *) echo "[perch] left off — turn it on later with: perch set login on" ;;
+  esac
+}
 cmd_bar() {
-  local sub="${1:-open}" app="/Applications/PerchBar.app" real dir src tmp
+  local sub="${1:-open}" app="$BAR_APP" real dir src tmp ib z
   real="$(perch_realpath)"; dir="$(cd -P "$(dirname "$real")" >/dev/null 2>&1 && pwd)"; src="$dir/perch-bar.swift"
   case "$sub" in
     build|rebuild)
       [ -f "$src" ] || { echo "perch: menu bar source not found at $src" >&2; return 1; }
       command -v swiftc >/dev/null 2>&1 || { echo "perch: swiftc (Xcode command line tools) is required to build the menu bar app" >&2; return 1; }
-      tmp="$(mktemp -d)"; mkdir -p "$tmp/PerchBar.app/Contents/MacOS"
-      swiftc -O -parse-as-library -o "$tmp/PerchBar.app/Contents/MacOS/PerchBar" "$src" || { rm -rf "$tmp"; return 1; }
-      mkdir -p "$tmp/PerchBar.app/Contents/Resources"
+      tmp="$(mktemp -d)"; mkdir -p "$tmp/Perch.app/Contents/MacOS"
+      swiftc -O -parse-as-library -o "$tmp/Perch.app/Contents/MacOS/Perch" "$src" "$dir/perch-net.swift" || { rm -rf "$tmp"; return 1; }
+      mkdir -p "$tmp/Perch.app/Contents/Resources"
       if [ -f "$dir/perch-icon.swift" ] && command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
         ib="$(mktemp -d)"
         if swiftc -O -o "$ib/icongen" "$dir/perch-icon.swift" 2>/dev/null && "$ib/icongen" "$ib/icon.png" 2>/dev/null && [ -f "$ib/icon.png" ]; then
@@ -2237,59 +2342,54 @@ cmd_bar() {
             sips -z "$z" "$z" "$ib/icon.png" --out "$ib/AppIcon.iconset/icon_${z}x${z}.png" >/dev/null 2>&1
             sips -z "$((z*2))" "$((z*2))" "$ib/icon.png" --out "$ib/AppIcon.iconset/icon_${z}x${z}@2x.png" >/dev/null 2>&1
           done
-          iconutil -c icns "$ib/AppIcon.iconset" -o "$tmp/PerchBar.app/Contents/Resources/AppIcon.icns" 2>/dev/null
+          iconutil -c icns "$ib/AppIcon.iconset" -o "$tmp/Perch.app/Contents/Resources/AppIcon.icns" 2>/dev/null
         fi
         rm -rf "$ib"
       fi
-      cat > "$tmp/PerchBar.app/Contents/Info.plist" <<'PL'
+      cat > "$tmp/Perch.app/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>PerchBar</string>
+  <key>CFBundleName</key><string>Perch</string>
   <key>CFBundleIdentifier</key><string>dev.perch.menubar</string>
-  <key>CFBundleExecutable</key><string>PerchBar</string>
+  <key>CFBundleExecutable</key><string>Perch</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleShortVersionString</key><string>$PERCH_VERSION</string>
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSUserNotificationAlertStyle</key><string>alert</string>
+  <key>NSAppTransportSecurity</key><dict><key>NSExceptionDomains</key><dict>
+    <key>captive.apple.com</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
+  </dict></dict>
 </dict></plist>
 PL
-      pkill -x PerchBar 2>/dev/null || true; sleep 0.3
-      rm -rf "$app"; mv "$tmp/PerchBar.app" "$app"; rm -rf "$tmp"
+      pkill -x Perch 2>/dev/null || true; pkill -x PerchBar 2>/dev/null || true; sleep 0.3
+      rm -rf "$app" "/Applications/PerchBar.app"; mv "$tmp/Perch.app" "$app"; rm -rf "$tmp"
       codesign --force --sign - "$app" >/dev/null 2>&1 || true
       echo "[perch] built $app"
       open "$app"; echo "[perch] menu bar app running — look for the 🪶 in the menu bar"
       ;;
+    update)
+      [ "$(bar_version)" = "$PERCH_VERSION" ] || cmd_bar build
+      ;;
     open|"")
-      [ -d "$app" ] || cmd_bar build || return 1
-      pgrep -x PerchBar >/dev/null 2>&1 || open "$app"
+      if [ ! -d "$app" ]; then cmd_bar build || return 1; else cmd_bar update || true; fi
+      pgrep -x Perch >/dev/null 2>&1 || open "$app"
       echo "[perch] menu bar app running — look for the 🪶 in the menu bar"
       ;;
     on|login)
       [ -d "$app" ] || cmd_bar build || return 1
-      mkdir -p "$(dirname "$(bar_agent)")"
-      cat > "$(bar_agent)" <<PL
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>dev.perch.menubar</string>
-  <key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>$app</string></array>
-  <key>RunAtLoad</key><true/>
-</dict></plist>
-PL
-      launchctl unload "$(bar_agent)" >/dev/null 2>&1 || true
-      launchctl load "$(bar_agent)" >/dev/null 2>&1 || true
-      pgrep -x PerchBar >/dev/null 2>&1 || open "$app"
-      echo "[perch] menu bar app will start at login (LaunchAgent dev.perch.menubar)"
+      bar_login_on
+      pgrep -x Perch >/dev/null 2>&1 || open "$app"
+      echo "[perch] Perch opens in the menu bar at login (turn off: perch set login off)"
       ;;
     off)
-      launchctl unload "$(bar_agent)" >/dev/null 2>&1 || true
-      rm -f "$(bar_agent)"; pkill -x PerchBar 2>/dev/null || true
+      bar_login_off; pkill -x Perch 2>/dev/null || true
       echo "[perch] menu bar app removed from login and stopped"
       ;;
-    stop|quit) pkill -x PerchBar 2>/dev/null && echo "[perch] menu bar app stopped" || echo "[perch] menu bar app not running" ;;
-    *) echo "perch: unknown bar subcommand '$sub' (open|build|on|off|stop)" >&2; return 1 ;;
+    stop|quit) pkill -x Perch 2>/dev/null && echo "[perch] menu bar app stopped" || echo "[perch] menu bar app not running" ;;
+    *) echo "perch: unknown bar subcommand '$sub' (open|build|update|on|off|stop)" >&2; return 1 ;;
   esac
 }
 
@@ -2641,6 +2741,8 @@ USAGE
   perch set                       show current settings
   perch set placement <on|off>    yabai desktop placement on launch/place (default on)
   perch set tile <on|off>         full-width stacked tiling during place (default on)
+  perch set park <on|off>         park windows a monitor unplug dumps onto the laptop (default on)
+  perch set login <on|off>        open Perch in the menu bar at login (default off; setup asks)
 EOF
     ;;
     gui|dashboard|ui) cat <<'EOF'
@@ -2652,7 +2754,8 @@ USAGE
 EOF
     ;;
     setup) cat <<'EOF'
-perch setup — auto-detect this machine's monitors and write the desktop map (spaces.conf).
+perch setup — auto-detect this machine's monitors and write the desktop map (spaces.conf),
+then ask whether to open Perch in the menu bar at login.
 
 USAGE
   perch setup
@@ -2733,6 +2836,8 @@ main() {
     url|urls) shift; cmd_url "${1:-}" ;;
     completion|completions) shift; cmd_completion "$@" ;;
     _names) project_names ;;
+    _finish_temporary) finish_temporary_tab "$2" ;;
+    _close_finished) close_finished_tab "$2" ;;
     place|arrange) shift; cmd_place "$@" ;;
     set|settings) shift; cmd_set "$@" ;;
     gui|dashboard|ui) shift; cmd_gui "$@" ;;
@@ -2778,7 +2883,8 @@ main() {
       elif [ $# -ge 4 ]; then
         local marker="$1" dir="$2" port="$3"
         shift 3
-        launch "$marker" "$dir" "$port" "$*"
+        if is_permanent "$marker" "$port"; then launch "$marker" "$dir" "$port" "$*"
+        else launch "$marker" "$dir" "$port" "$*" 1; fi
       else
         not_found "$first"
         exit 1

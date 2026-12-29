@@ -54,6 +54,7 @@ final class PerchModel: ObservableObject {
     @Published var agents: [Agent] = []
     @Published var pinnedApps: [PinnedApp] = []
     @Published var parkOn = true
+    @Published var loginOn = false
     @Published var downText = "0"
     @Published var upText = "0"
     @Published var totalDown = "0 B"
@@ -74,6 +75,7 @@ final class PerchModel: ObservableObject {
     private var timer: Timer?
 
     init() {
+        updateApp()
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.refresh() }
         let start = Self.netBytes(); lastRx = start.rx; lastTx = start.tx; startRx = start.rx; startTx = start.tx
@@ -211,6 +213,7 @@ final class PerchModel: ObservableObject {
             guard let self else { return }
             let list = self.capture(["list", "--plain"])
             let park = self.capture(["set", "park"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let login = self.capture(["set", "login"]).trimmingCharacters(in: .whitespacesAndNewlines) == "on"
             let agentList = self.capture(["agents", "--plain"])
             let appList = self.capture(["apps", "--plain"])
             let parsed: [Project] = list.split(separator: "\n").compactMap { line in
@@ -234,6 +237,7 @@ final class PerchModel: ObservableObject {
                 if parsedApps != self.pinnedApps { self.pinnedApps = parsedApps }
                 let on = park != "off"
                 if on != self.parkOn { self.parkOn = on }
+                if login != self.loginOn { self.loginOn = login }
             }
         }
     }
@@ -241,6 +245,15 @@ final class PerchModel: ObservableObject {
     func setPark(_ on: Bool) {
         parkOn = on
         fire(["set", "park", on ? "on" : "off"])
+    }
+
+    func setLogin(_ on: Bool) {
+        loginOn = on
+        fire(["set", "login", on ? "on" : "off"])
+    }
+
+    func updateApp() {
+        fire(["bar", "update"])
     }
 
     func setAppPark(_ app: String, _ on: Bool) {
@@ -353,6 +366,8 @@ struct PerchPanel: View {
             header
             divider
             networkCard
+            NetHealthView()
+                .padding(.top, 9)
             divider
             runningSection
             divider
@@ -649,8 +664,13 @@ struct PerchPanel: View {
                 footButton("Dashboard", "globe", ["gui"])
                 footButton("Stop all", "xmark.octagon", ["killall"], destructive: true)
             }
+            Toggle("Open Perch at login", isOn: Binding(get: { model.loginOn }, set: { model.setLogin($0) }))
+                .font(.caption)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .padding(.top, 3)
             Button { NSApp.terminate(nil) } label: {
-                Text("Quit PerchBar").font(.caption)
+                Text("Quit Perch").font(.caption)
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
@@ -672,16 +692,17 @@ struct PerchPanel: View {
 }
 
 @main
-struct PerchBarApp: App {
+struct PerchApp: App {
     @StateObject private var model = PerchModel()
+    @StateObject private var net = NetHealth()
 
     var body: some Scene {
         MenuBarExtra {
-            PerchPanel().environmentObject(model)
+            PerchPanel().environmentObject(model).environmentObject(net)
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: "bird.fill")
-                Text(model.barText)
+                Text(net.menuBarWarning + model.barText)
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
             }
         }

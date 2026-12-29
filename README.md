@@ -29,7 +29,7 @@ perch started life as **`pz-dev`** — a throwaway shell helper for one project,
 - **Park on monitor unplug**: when an external display disconnects, perch minimizes the windows macOS dumps onto the laptop and restores them on reconnect — the laptop screen stays yours. Toggle with `perch set park`, or exempt a single app with `perch apps park "<App>" off` (also a per-app switch in the menu bar) so that one stays in place.
 - **Herd your coding agents**: run Claude Code / Codex / Cursor / opencode / aider as persistent, resumable sessions; see which one is **working / blocked / idle** at a glance; attach the whole herd as tabs in one terminal. See below.
 - **Android emulators, perched**: `perch emu <avd>` runs each AVD in its own tab with pinned DNS, so a VPN/Wi-Fi change can't leave it unable to resolve any host; `perch emu adopt` (and `perch reap`) pull emulators started elsewhere into their perch tab.
-- **Menu bar app (PerchBar)**: start/restart/place projects from a native menu bar popover, with live ↓/↑ network speed (NetSpeed-style), a running-server count, and an Agents section that flags any blocked agent (⚠) right in the menu bar. `perch bar on` to launch at login.
+- **Perch in the menu bar**: part of perch itself, with the same version and updated along with it. Start/restart/place projects from a native menu bar popover, with live ↓/↑ network speed (NetSpeed-style), internet drop alerts (including "VPN on, no internet"), public IP, data used, a speed test, a running-server count, and an Agents section that flags any blocked agent (⚠) right in the menu bar. `perch setup` asks whether to open it at login; change it any time with `perch set login on|off` or the switch in the panel.
 - **Metro client logs**: Metro servers append the RN app's console output to `~/.config/perch/logs/<marker>.log`.
 - **Window position memory**: a closed-and-reopened server returns to its last size, position, and monitor.
 - **Web dashboard**: `perch gui` opens a local dashboard with live status, one-click start/stop, and a spatial arranger where you drag terminals between desktops and save.
@@ -69,7 +69,7 @@ cd perch
 perch doctor          # tells you if anything optional is missing
 ```
 
-The installer symlinks `perch` into `~/.local/bin` and seeds `~/.config/perch/projects.conf` with a sample registry, unless you already have one, in which case it leaves yours alone. It keeps a `pz-dev` symlink around too, because that was the tool's old name.
+The installer symlinks `perch` into `~/.local/bin` and seeds `~/.config/perch/projects.conf` with a sample registry, unless you already have one, in which case it leaves yours alone. At the end it asks whether to open Perch in the menu bar at login. It keeps a `pz-dev` symlink around too, because that was the tool's old name.
 
 macOS only. It drives Terminal.app through AppleScript, so iTerm2 and other emulators are out. Desktop placement and the dashboard are optional and degrade gracefully if their dependencies are absent (see Requirements).
 
@@ -114,11 +114,12 @@ perch stop <project|port>       free one port
 perch gui                       open the web dashboard (http://localhost:7620)
 perch gui stop                  stop the dashboard server
 
-perch set                       show optional settings (placement, tile)
+perch set                       show optional settings (placement, tile, park, login)
 perch set placement <on|off>    toggle desktop placement
 perch set tile <on|off>         toggle full-width stacked tiling
+perch set login <on|off>        open Perch in the menu bar at login
 
-perch setup                     auto-detect this machine's monitors + write the desktop map
+perch setup                     auto-detect this machine's monitors + write the desktop map, then ask about login
 perch doctor                    check dependencies and config, with copy-paste fixes
 
 perch list                      every project, its port, whether it's up

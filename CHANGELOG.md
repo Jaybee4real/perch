@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.13.0
+
+### Changed — only servers keep their tab
+- **Metro, backend, dashboard and landing-page servers are permanent**: anything with a port, any registered project, or a server-style name (`*-metro`, `*-api`, `*-web`, `*-landing`, …). Their tab stays and is always placed.
+- **Everything else is temporary.** A build or script launched with port `-` writes its output and exit code to `~/.config/perch/logs/<marker>.log`, and its tab closes by itself when it ends, whether it passed or failed. Emulator tabs close once the emulator stops.
+
+### Changed — perch and PerchBar are one product
+- **PerchBar is now Perch.** The menu bar app is `/Applications/Perch.app`, carries the same version as the `perch` command, and rebuilds itself when perch is updated. The old PerchBar.app is removed on the first build.
+- **`perch set login on|off`** opens Perch in the menu bar at login. The panel has the same switch, and `perch doctor` reports it.
+- **`perch setup` and `install.sh` ask about it** at the end. Scripts and other non-interactive runs are never asked.
+
+### Added — the menu bar watches your internet connection
+- **Connection status** in the panel: online, offline, VPN on but no internet, or sign-in needed, with the network type (Wi-Fi, Ethernet, VPN). Any problem also shows in the menu bar.
+- **Alerts** when the internet drops and when it returns, with a quiet chime. Each has its own switch. A single missed check doesn't alert, and neither does the first 20 seconds after launch or wake.
+- **Public IP, data used** (today and this month) **and a download speed test** on demand. The test downloads 25 MB.
+
+### Fixed — `perch place` silently placed nothing
+- 2.12.0 skipped every window yabai hadn't inspected, which is every window on a desktop that hasn't been opened, and reported "no server terminals to place".
+- A window on a desktop yabai hasn't seen since it started is now placed too. perch minimizes and restores it once, which doesn't switch desktops or take focus.
+- One broken Terminal window no longer hides the titles of all the others.
+
 ## 2.12.0
 
 ### Changed — terminals live only on the portrait display, 6 per desktop
@@ -7,7 +28,7 @@
 - **At most 6 terminals per desktop** (`PERCH_MAX_PER_DESKTOP`). A terminal whose mapped desktop is missing or full goes to the next portrait desktop with room.
 - **perch adds a desktop when every portrait desktop is full.** It clicks Mission Control's "add desktop" button on the portrait display, then places again. `perch place` never adds more than once per run; `perch-place-category nocreate` turns it off.
 - **`perch tidy` now arranges too.** It closes the idle tabs, then runs `perch place`. `perch tidy --dry` shows both what would close and where each terminal would go.
-- Autoplace uses the same rules on a new terminal and on a display change.
+- Autoplace uses the same rules on a new terminal and on a display change. Parked windows come back as soon as their monitor reconnects, even if it returned with fewer desktops.
 
 ## 2.11.1
 

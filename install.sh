@@ -35,4 +35,6 @@ case ":$PATH:" in
   *) echo "NOTE: $bin_dir is not on your PATH - add it to your shell profile." ;;
 esac
 
+"$repo_dir/perch" set login ask
+
 echo "Try: perch doctor   (then: perch list)"

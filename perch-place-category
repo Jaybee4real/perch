@@ -24,11 +24,14 @@ def terminal_titles():
     # titles straight from Terminal, keyed by window id (== yabai window id).
     scr = ('tell application "Terminal"\n'
            'set out to ""\n'
-           'repeat with w in windows\n'
+           'repeat with windowIndex from 1 to count of windows\n'
+           'try\n'
+           'set w to window windowIndex\n'
            'set t to ""\n'
            'try\n set t to custom title of w\n end try\n'
            'if t is "" then\n try\n set t to name of w\n end try\n end if\n'
            'set out to out & (id of w as string) & ":::" & t & linefeed\n'
+           'end try\n'
            'end repeat\n'
            'return out\n'
            'end tell')
@@ -137,7 +140,8 @@ terminals = []
 for window in wins:
     if window.get("app") != "Terminal" or window.get("is-minimized"):
         continue
-    if window.get("subrole") not in (None, "AXStandardWindow"):
+    # yabai reports "" for windows on desktops it hasn't inspected yet
+    if window.get("subrole") not in (None, "", "AXStandardWindow"):
         continue
     title = titles.get(window["id"]) or (window.get("title") or "").strip()
     marker = marker_of(title) if title else ""
@@ -163,6 +167,7 @@ for window, marker, category, spec in terminals:
     else:
         unplaced.append((window, marker, category))
 
+unplaced.sort(key=lambda item: item[2] == "other")
 overflow = []
 for window, marker, category in unplaced:
     target = next((space for space in server_desktops if len(assign[space]) < MAX_PER_DESKTOP), None)
@@ -243,15 +248,28 @@ if DRY:
     print("perch place category: DRY RUN — nothing moved")
     raise SystemExit(0)
 
+def move_to_space(window_id, space):
+    return subprocess.run(["yabai", "-m", "window", str(window_id), "--space", str(space)],
+                          capture_output=True).returncode == 0
+
+# yabai can't act on a window whose desktop it hasn't seen since it started. Minimizing
+# and restoring makes the window visible to it without switching desktops or focus.
+def reveal_to_yabai(window_id):
+    subprocess.run(["osascript", "-e",
+                    f'tell application "Terminal"\nset miniaturized of window id {window_id} to true\n'
+                    f'delay 0.8\nset miniaturized of window id {window_id} to false\nend tell'],
+                   capture_output=True)
+    time.sleep(1.2)
+
 # move — count failures; yabai "could not locate the window" == stale window tracking
 fails = 0
 for sp, items in assign.items():
     for w, _, _ in items:
-        if w["space"] != sp:
-            r = subprocess.run(["yabai", "-m", "window", str(w["id"]), "--space", str(sp)],
-                               capture_output=True, text=True)
-            if r.returncode != 0:
-                fails += 1
+        if w["space"] == sp or move_to_space(w["id"], sp):
+            continue
+        reveal_to_yabai(w["id"])
+        if not move_to_space(w["id"], sp):
+            fails += 1
 for w in devices:
     if w["space"] != dev_sp:
         if subprocess.run(["yabai", "-m", "window", str(w["id"]), "--space", str(dev_sp)],

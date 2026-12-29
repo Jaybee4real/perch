@@ -28,4 +28,22 @@ check "unknown resolves to nothing"    "$(resolve_project nope 2>/dev/null || ec
 check "closest fixes a command typo"   "$(closest palce | head -1)"                       "place"
 check "closest fixes a project typo"   "$(closest example-wbe | head -1)"                 "example-web"
 
+kind() { if is_permanent "$1" "$2"; then echo permanent; else echo temporary; fi; }
+check "a port means a server"          "$(kind preview 4102)"                             "permanent"
+check "a registered project is kept"   "$(kind example-web -)"                            "permanent"
+check "a server-style name is kept"    "$(kind other-landing-page -)"                     "permanent"
+check "an android build is temporary"  "$(kind example-android-build -)"                  "temporary"
+check "an admin build is temporary"    "$(kind example-admin-build -)"                    "temporary"
+check "an emulator is temporary"       "$(kind emu-Pixel_6 -)"                            "temporary"
+
+HOME="$TMP/home"
+launchctl() { :; }
+check "login is off by default"        "$(cmd_set login)"                                 "off"
+bar_login_on
+check "login turns on"                 "$(cmd_set login)"                                 "on"
+check "setup stays quiet once it's on" "$(ask_login </dev/null)"                          ""
+cmd_set login off >/dev/null
+check "login turns off"                "$(cmd_set login)"                                 "off"
+check "a script is told, not asked"    "$(ask_login </dev/null | grep -c 'perch set login on')" "1"
+
 [ "$fail" = "0" ] && { echo "ALL PASS"; exit 0; } || { echo "SOME FAILED"; exit 1; }
