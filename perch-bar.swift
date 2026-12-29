@@ -56,6 +56,8 @@ final class PerchModel: ObservableObject {
     @Published var parkOn = true
     @Published var loginOn = false
     @Published var laptopOnly = true
+    @Published var waitingForAccess = false
+    private var refreshStarted: Date?
     @Published var downText = "0"
     @Published var upText = "0"
     @Published var totalDown = "0 B"
@@ -210,6 +212,12 @@ final class PerchModel: ObservableObject {
     }
 
     func refresh() {
+        if let started = refreshStarted {
+            let blocked = Date().timeIntervalSince(started) > 6
+            if blocked != waitingForAccess { waitingForAccess = blocked }
+            return
+        }
+        refreshStarted = Date()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             let list = self.capture(["list", "--plain"])
@@ -234,6 +242,8 @@ final class PerchModel: ObservableObject {
                 return PinnedApp(name: fields[0], spec: fields[1], park: fields[2] != "off")
             }
             DispatchQueue.main.async {
+                self.refreshStarted = nil
+                if self.waitingForAccess { self.waitingForAccess = false }
                 if parsed != self.projects { self.projects = parsed }
                 if parsedAgents != self.agents { self.agents = parsedAgents }
                 if parsedApps != self.pinnedApps { self.pinnedApps = parsedApps }
@@ -366,12 +376,43 @@ struct Sparkline: View {
 
 struct PerchPanel: View {
     @EnvironmentObject var model: PerchModel
-    @State private var showAll = false
-    @State private var showParkTerms = false
     @State private var contentHeight: CGFloat = 0
     @State private var screenHeight: CGFloat = 0
+    @State var pane = DetailPane.running
+    @State var paneOpen = false
+    @State var search = ""
+    @FocusState var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+
+    let panelWidth: CGFloat = 344
+    private let previewLimit = 3
 
     var body: some View {
+        HStack(spacing: 0) {
+            mainPane
+                .opacity(paneOpen ? 0 : 1)
+                .disabled(paneOpen)
+                .accessibilityHidden(paneOpen)
+            detailPane
+                .opacity(paneOpen ? 1 : 0)
+                .disabled(!paneOpen)
+                .accessibilityHidden(!paneOpen)
+        }
+        .offset(x: paneOpen ? -panelWidth : 0)
+        .frame(width: panelWidth, height: panelHeight, alignment: .leading)
+        .clipped()
+        .background(LaptopLock(locked: model.laptopOnly) { height in
+            if height != screenHeight { screenHeight = height }
+        })
+        .onAppear { model.refresh() }
+        .onDisappear { closePane(animated: false) }
+    }
+
+    var panelHeight: CGFloat? {
+        contentHeight > 0 && screenHeight > 0 ? min(contentHeight, screenHeight) : nil
+    }
+
+    var mainPane: some View {
         ScrollView(.vertical) {
             content.background(GeometryReader { proxy in
                 Color.clear.preference(key: PanelHeightKey.self, value: proxy.size.height)
@@ -379,12 +420,10 @@ struct PerchPanel: View {
         }
         .scrollIndicators(contentHeight > screenHeight ? .automatic : .hidden)
         .scrollDisabled(contentHeight <= screenHeight)
-        .frame(width: 344, height: contentHeight > 0 && screenHeight > 0 ? min(contentHeight, screenHeight) : nil)
-        .onPreferenceChange(PanelHeightKey.self) { contentHeight = $0 }
-        .background(LaptopLock(locked: model.laptopOnly) { height in
-            if height != screenHeight { screenHeight = height }
-        })
-        .onAppear { model.refresh() }
+        .frame(width: panelWidth)
+        .onPreferenceChange(PanelHeightKey.self) { height in
+            if height > 0 { contentHeight = height }
+        }
     }
 
     var content: some View {
@@ -406,7 +445,7 @@ struct PerchPanel: View {
             footer
         }
         .padding(14)
-        .frame(width: 344)
+        .frame(width: panelWidth)
     }
 
     var divider: some View { Divider().padding(.vertical, 9) }
@@ -481,25 +520,19 @@ struct PerchPanel: View {
     var runningSection: some View {
         VStack(alignment: .leading, spacing: 3) {
             sectionTitle("RUNNING")
-            if model.running.isEmpty {
+            if model.waitingForAccess {
+                Text("Waiting for macOS. If it asks whether Perch may use your Documents folder, click Allow.")
+                    .font(.callout).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+            } else if model.running.isEmpty {
                 Text("No servers running")
                     .font(.callout).foregroundStyle(.secondary)
                     .padding(.horizontal, 10).padding(.vertical, 6)
             } else {
-                ForEach(model.running) { project in
-                    HStack(spacing: 10) {
-                        Circle().fill(Color.green).frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(project.name).font(.system(size: 13, weight: .semibold))
-                            Text("\(project.port)  ·  \(project.cat)").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        IconButton(symbol: "arrow.clockwise", tip: "Restart in its tab") { model.act([project.name]) }
-                        IconButton(symbol: "safari", tip: "Open in browser") { model.act(["open", project.name]) }
-                        IconButton(symbol: "stop.fill", tip: "Stop") { model.act(["stop", project.name]) }
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.045)))
+                ForEach(model.running.prefix(previewLimit)) { runningRow($0) }
+                if model.running.count > previewLimit {
+                    MoreRow(title: "View all \(model.running.count) running") { open(.running) }
                 }
             }
         }
@@ -524,20 +557,9 @@ struct PerchPanel: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .padding(.horizontal, 10).padding(.vertical, 6)
             } else {
-                ForEach(model.agents) { agent in
-                    HStack(spacing: 10) {
-                        Circle().fill(agent.color).frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(agent.name).font(.system(size: 13, weight: .semibold))
-                            Text(agent.status).font(.caption).foregroundStyle(agent.status == "blocked" ? .red : .secondary)
-                        }
-                        Spacer()
-                        IconButton(symbol: "rectangle.stack", tip: "Open cockpit (all agents in one terminal)") { model.act(["cockpit"]) }
-                        IconButton(symbol: "arrow.clockwise", tip: "Restart this agent") { model.act(["agent", "restart", agent.name]) }
-                        IconButton(symbol: "stop.fill", tip: "Stop") { model.act(["agent", "stop", agent.name]) }
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(agent.status == "blocked" ? Color.red.opacity(0.08) : Color.primary.opacity(0.045)))
+                ForEach(model.agents.prefix(previewLimit)) { agentRow($0) }
+                if model.agents.count > previewLimit {
+                    MoreRow(title: "View all \(model.agents.count) agents") { open(.agents) }
                 }
                 HoverRow(action: { model.act(["cockpit"]) }) {
                     HStack(spacing: 8) {
@@ -552,39 +574,7 @@ struct PerchPanel: View {
     }
 
     var startSection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HoverRow(action: { withAnimation(.easeInOut(duration: 0.15)) { showAll.toggle() } }) {
-                HStack {
-                    Image(systemName: "play.circle").foregroundStyle(.secondary)
-                    Text("Start a project").font(.system(size: 13, weight: .medium))
-                    Spacer()
-                    Text("\(model.projects.count)").font(.caption).foregroundStyle(.secondary)
-                    Image(systemName: showAll ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if showAll {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(model.grouped) { group in
-                            sectionTitle(group.cat.uppercased()).padding(.top, 6)
-                            ForEach(group.items) { project in
-                                HoverRow(action: { model.act([project.name]) }) {
-                                    HStack(spacing: 10) {
-                                        Circle().fill(project.up ? Color.green : Color.secondary.opacity(0.35)).frame(width: 7, height: 7)
-                                        Text(project.name).font(.system(size: 12.5))
-                                        Spacer()
-                                        if project.port != "-" {
-                                            Text(project.port).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                .frame(maxHeight: 280)
-            }
-        }
+        MoreRow(title: "Start a project", symbol: "play.circle", count: model.projects.count) { open(.projects) }
     }
 
     var parkToggle: some View {
@@ -617,40 +607,11 @@ struct PerchPanel: View {
                 .font(.system(size: 9.5, weight: .bold)).foregroundStyle(.secondary).tracking(0.4)
                 .padding(.top, 8)
 
-            if !model.pinnedApps.isEmpty {
-                ForEach(model.pinnedApps) { app in
-                    exemptRow(name: app.name,
-                              subtitle: "app · display \(app.spec)",
-                              nsIcon: appIconImage(app.name),
-                              symbol: "app.dashed",
-                              isParked: app.park) { model.setAppPark(app.name, $0) }
-                }
+            ForEach(model.pinnedApps.prefix(previewLimit)) { appRow($0) }
+            if model.pinnedApps.count > previewLimit {
+                MoreRow(title: "View all \(model.pinnedApps.count) apps") { open(.apps) }
             }
-
-            HoverRow(action: { withAnimation(.easeInOut(duration: 0.15)) { showParkTerms.toggle() } }) {
-                HStack(spacing: 8) {
-                    Image(systemName: "terminal.fill").font(.system(size: 12)).foregroundStyle(.secondary)
-                    Text("Terminals").font(.system(size: 12.5, weight: .medium))
-                    Spacer()
-                    Text("\(model.running.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    Image(systemName: showParkTerms ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if showParkTerms {
-                if model.running.isEmpty {
-                    Text("No open terminals to de-pin")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                } else {
-                    ForEach(model.running) { proj in
-                        exemptRow(name: proj.name,
-                                  subtitle: "terminal · \(proj.cat)",
-                                  nsIcon: nil,
-                                  symbol: "terminal.fill",
-                                  isParked: proj.park) { model.setProjectPark(proj.name, $0) }
-                    }
-                }
-            }
+            MoreRow(title: "Terminals", symbol: "terminal.fill", count: model.running.count) { open(.terminals) }
         }
     }
 

@@ -1436,7 +1436,9 @@ cmd_set() {
         ask) ask_login ;;
         *) echo "usage: perch set login <on|off>" >&2; exit 1 ;;
       esac ;;
-    *) echo "perch: unknown setting '$key' (placement|tile|park|login|laptop)" >&2; exit 1 ;;
+    sign)
+      if [ -z "$val" ]; then pget sign -; echo; else pset sign "$val"; echo "[perch] sign = $val"; fi ;;
+    *) echo "perch: unknown setting '$key' (placement|tile|park|login|laptop|sign)" >&2; exit 1 ;;
   esac
 }
 
@@ -2333,7 +2335,7 @@ cmd_bar() {
       [ -f "$src" ] || { echo "perch: menu bar source not found at $src" >&2; return 1; }
       command -v swiftc >/dev/null 2>&1 || { echo "perch: swiftc (Xcode command line tools) is required to build the menu bar app" >&2; return 1; }
       tmp="$(mktemp -d)"; mkdir -p "$tmp/Perch.app/Contents/MacOS"
-      swiftc -O -parse-as-library -o "$tmp/Perch.app/Contents/MacOS/Perch" "$src" "$dir/perch-net.swift" "$dir/perch-screen.swift" || { rm -rf "$tmp"; return 1; }
+      swiftc -O -parse-as-library -o "$tmp/Perch.app/Contents/MacOS/Perch" "$src" "$dir/perch-net.swift" "$dir/perch-screen.swift" "$dir/perch-panes.swift" || { rm -rf "$tmp"; return 1; }
       mkdir -p "$tmp/Perch.app/Contents/Resources"
       if [ -f "$dir/perch-icon.swift" ] && command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
         ib="$(mktemp -d)"
@@ -2367,7 +2369,8 @@ cmd_bar() {
 PL
       pkill -x Perch 2>/dev/null || true; pkill -x PerchBar 2>/dev/null || true; sleep 0.3
       rm -rf "$app" "/Applications/PerchBar.app"; mv "$tmp/Perch.app" "$app"; rm -rf "$tmp"
-      codesign --force --sign - "$app" >/dev/null 2>&1 || true
+      # An ad-hoc signature changes on every build, and macOS then asks for Documents access again.
+      codesign --force --sign "$(pget sign -)" "$app" >/dev/null 2>&1 || codesign --force --sign - "$app" >/dev/null 2>&1 || true
       echo "[perch] built $app"
       open "$app"; echo "[perch] menu bar app running — look for the 🪶 in the menu bar"
       ;;
@@ -2745,6 +2748,8 @@ USAGE
   perch set park <on|off>         park windows a monitor unplug dumps onto the laptop (default on)
   perch set login <on|off>        open Perch in the menu bar at login (default off; setup asks)
   perch set laptop <on|off>       open Perch's panel only on the laptop screen, never an external one (default on)
+  perch set sign <identity>       code-signing identity for the menu bar app, so macOS asks for access
+                                  only once instead of after every update (default -, ad-hoc)
 EOF
     ;;
     gui|dashboard|ui) cat <<'EOF'

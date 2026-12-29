@@ -15,6 +15,14 @@
 - **Perch's panel opens on the laptop's own screen**, even when you click its icon on an external monitor. On by default; turn it off with `perch set laptop off` or the switch in the panel. If the lid is closed, it opens where you click.
 - The panel scrolls when it's taller than the screen.
 
+### Changed — long lists open in their own pane
+- **The panel shows 3 running servers.** "View all" slides to the full list with search by name, port or type.
+- **Start a project, Terminals, and any list of more than 3 agents or apps** open the same way instead of expanding in place. The Back button at the top left, or Esc, returns.
+
+### Fixed — the menu bar app no longer goes blank after an update
+- macOS asks for access to your Documents folder again whenever the app's signature changes, and perch waits until you answer. `perch set sign "<identity>"` signs the app with your own certificate, so it asks once.
+- While it waits, the panel says so, and commands no longer pile up behind the question.
+
 ### Added — the menu bar watches your internet connection
 - **Connection status** in the panel: online, offline, VPN on but no internet, or sign-in needed, with the network type (Wi-Fi, Ethernet, VPN). Any problem also shows in the menu bar.
 - **Alerts** when the internet drops and when it returns, with a quiet chime. Each has its own switch. A single missed check doesn't alert, and neither does the first 20 seconds after launch or wake.
