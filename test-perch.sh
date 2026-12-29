@@ -46,4 +46,9 @@ cmd_set login off >/dev/null
 check "login turns off"                "$(cmd_set login)"                                 "off"
 check "a script is told, not asked"    "$(ask_login </dev/null | grep -c 'perch set login on')" "1"
 
+SETTINGS="$TMP/settings"
+check "the panel stays on the laptop"  "$(cmd_set laptop)"                                "on"
+cmd_set laptop off >/dev/null
+check "the laptop lock turns off"      "$(cmd_set laptop)"                                "off"
+
 [ "$fail" = "0" ] && { echo "ALL PASS"; exit 0; } || { echo "SOME FAILED"; exit 1; }

@@ -55,6 +55,7 @@ final class PerchModel: ObservableObject {
     @Published var pinnedApps: [PinnedApp] = []
     @Published var parkOn = true
     @Published var loginOn = false
+    @Published var laptopOnly = true
     @Published var downText = "0"
     @Published var upText = "0"
     @Published var totalDown = "0 B"
@@ -214,6 +215,7 @@ final class PerchModel: ObservableObject {
             let list = self.capture(["list", "--plain"])
             let park = self.capture(["set", "park"]).trimmingCharacters(in: .whitespacesAndNewlines)
             let login = self.capture(["set", "login"]).trimmingCharacters(in: .whitespacesAndNewlines) == "on"
+            let laptop = self.capture(["set", "laptop"]).trimmingCharacters(in: .whitespacesAndNewlines) != "off"
             let agentList = self.capture(["agents", "--plain"])
             let appList = self.capture(["apps", "--plain"])
             let parsed: [Project] = list.split(separator: "\n").compactMap { line in
@@ -238,6 +240,7 @@ final class PerchModel: ObservableObject {
                 let on = park != "off"
                 if on != self.parkOn { self.parkOn = on }
                 if login != self.loginOn { self.loginOn = login }
+                if laptop != self.laptopOnly { self.laptopOnly = laptop }
             }
         }
     }
@@ -250,6 +253,11 @@ final class PerchModel: ObservableObject {
     func setLogin(_ on: Bool) {
         loginOn = on
         fire(["set", "login", on ? "on" : "off"])
+    }
+
+    func setLaptopOnly(_ on: Bool) {
+        laptopOnly = on
+        fire(["set", "laptop", on ? "on" : "off"])
     }
 
     func updateApp() {
@@ -360,8 +368,26 @@ struct PerchPanel: View {
     @EnvironmentObject var model: PerchModel
     @State private var showAll = false
     @State private var showParkTerms = false
+    @State private var contentHeight: CGFloat = 0
+    @State private var screenHeight: CGFloat = 0
 
     var body: some View {
+        ScrollView(.vertical) {
+            content.background(GeometryReader { proxy in
+                Color.clear.preference(key: PanelHeightKey.self, value: proxy.size.height)
+            })
+        }
+        .scrollIndicators(contentHeight > screenHeight ? .automatic : .hidden)
+        .scrollDisabled(contentHeight <= screenHeight)
+        .frame(width: 344, height: contentHeight > 0 && screenHeight > 0 ? min(contentHeight, screenHeight) : nil)
+        .onPreferenceChange(PanelHeightKey.self) { contentHeight = $0 }
+        .background(LaptopLock(locked: model.laptopOnly) { height in
+            if height != screenHeight { screenHeight = height }
+        })
+        .onAppear { model.refresh() }
+    }
+
+    var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             divider
@@ -381,7 +407,6 @@ struct PerchPanel: View {
         }
         .padding(14)
         .frame(width: 344)
-        .onAppear { model.refresh() }
     }
 
     var divider: some View { Divider().padding(.vertical, 9) }
@@ -669,6 +694,10 @@ struct PerchPanel: View {
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .padding(.top, 3)
+            Toggle("Open only on the laptop screen", isOn: Binding(get: { model.laptopOnly }, set: { model.setLaptopOnly($0) }))
+                .font(.caption)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
             Button { NSApp.terminate(nil) } label: {
                 Text("Quit Perch").font(.caption)
             }

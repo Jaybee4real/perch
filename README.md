@@ -29,7 +29,7 @@ perch started life as **`pz-dev`** — a throwaway shell helper for one project,
 - **Park on monitor unplug**: when an external display disconnects, perch minimizes the windows macOS dumps onto the laptop and restores them on reconnect — the laptop screen stays yours. Toggle with `perch set park`, or exempt a single app with `perch apps park "<App>" off` (also a per-app switch in the menu bar) so that one stays in place.
 - **Herd your coding agents**: run Claude Code / Codex / Cursor / opencode / aider as persistent, resumable sessions; see which one is **working / blocked / idle** at a glance; attach the whole herd as tabs in one terminal. See below.
 - **Android emulators, perched**: `perch emu <avd>` runs each AVD in its own tab with pinned DNS, so a VPN/Wi-Fi change can't leave it unable to resolve any host; `perch emu adopt` (and `perch reap`) pull emulators started elsewhere into their perch tab.
-- **Perch in the menu bar**: part of perch itself, with the same version and updated along with it. Start/restart/place projects from a native menu bar popover, with live ↓/↑ network speed (NetSpeed-style), internet drop alerts (including "VPN on, no internet"), public IP, data used, a speed test, a running-server count, and an Agents section that flags any blocked agent (⚠) right in the menu bar. `perch setup` asks whether to open it at login; change it any time with `perch set login on|off` or the switch in the panel.
+- **Perch in the menu bar**: part of perch itself, with the same version and updated along with it. Start/restart/place projects from a native menu bar popover, with live ↓/↑ network speed (NetSpeed-style), internet drop alerts (including "VPN on, no internet"), public IP, data used, a speed test, a running-server count, and an Agents section that flags any blocked agent (⚠) right in the menu bar. `perch setup` asks whether to open it at login; change it any time with `perch set login on|off` or the switch in the panel. The panel opens only on the laptop's own screen, never an external one (`perch set laptop off` lets it open wherever you click).
 - **Metro client logs**: Metro servers append the RN app's console output to `~/.config/perch/logs/<marker>.log`.
 - **Window position memory**: a closed-and-reopened server returns to its last size, position, and monitor.
 - **Web dashboard**: `perch gui` opens a local dashboard with live status, one-click start/stop, and a spatial arranger where you drag terminals between desktops and save.
@@ -114,10 +114,11 @@ perch stop <project|port>       free one port
 perch gui                       open the web dashboard (http://localhost:7620)
 perch gui stop                  stop the dashboard server
 
-perch set                       show optional settings (placement, tile, park, login)
+perch set                       show optional settings (placement, tile, park, login, laptop)
 perch set placement <on|off>    toggle desktop placement
 perch set tile <on|off>         toggle full-width stacked tiling
 perch set login <on|off>        open Perch in the menu bar at login
+perch set laptop <on|off>       open Perch's panel only on the laptop screen (default on)
 
 perch setup                     auto-detect this machine's monitors + write the desktop map, then ask about login
 perch doctor                    check dependencies and config, with copy-paste fixes

@@ -1416,12 +1416,13 @@ cmd_set() {
     echo "  tile      = $(pget tile on)    # full-width, stacked tiling on each desktop"
     echo "  park      = $(pget park on)    # park windows a monitor unplug dumps onto the laptop (needs yabai)"
     echo "  login     = $(bar_login)    # open Perch in the menu bar at login"
+    echo "  laptop    = $(pget laptop on)    # Perch's panel opens only on the laptop screen, never an external one"
     echo "toggle with: perch set placement off   |   perch set tile off   |   perch set park off   |   perch set login on"
     return 0
   fi
   local key="$1" val="${2:-}"
   case "$key" in
-    placement|tile|park)
+    placement|tile|park|laptop)
       case "$val" in
         "") pget "$key" on; echo ;;
         on|off) pset "$key" "$val"; echo "[perch] $key = $val" ;;
@@ -1435,7 +1436,7 @@ cmd_set() {
         ask) ask_login ;;
         *) echo "usage: perch set login <on|off>" >&2; exit 1 ;;
       esac ;;
-    *) echo "perch: unknown setting '$key' (placement|tile|park|login)" >&2; exit 1 ;;
+    *) echo "perch: unknown setting '$key' (placement|tile|park|login|laptop)" >&2; exit 1 ;;
   esac
 }
 
@@ -2332,7 +2333,7 @@ cmd_bar() {
       [ -f "$src" ] || { echo "perch: menu bar source not found at $src" >&2; return 1; }
       command -v swiftc >/dev/null 2>&1 || { echo "perch: swiftc (Xcode command line tools) is required to build the menu bar app" >&2; return 1; }
       tmp="$(mktemp -d)"; mkdir -p "$tmp/Perch.app/Contents/MacOS"
-      swiftc -O -parse-as-library -o "$tmp/Perch.app/Contents/MacOS/Perch" "$src" "$dir/perch-net.swift" || { rm -rf "$tmp"; return 1; }
+      swiftc -O -parse-as-library -o "$tmp/Perch.app/Contents/MacOS/Perch" "$src" "$dir/perch-net.swift" "$dir/perch-screen.swift" || { rm -rf "$tmp"; return 1; }
       mkdir -p "$tmp/Perch.app/Contents/Resources"
       if [ -f "$dir/perch-icon.swift" ] && command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
         ib="$(mktemp -d)"
@@ -2743,6 +2744,7 @@ USAGE
   perch set tile <on|off>         full-width stacked tiling during place (default on)
   perch set park <on|off>         park windows a monitor unplug dumps onto the laptop (default on)
   perch set login <on|off>        open Perch in the menu bar at login (default off; setup asks)
+  perch set laptop <on|off>       open Perch's panel only on the laptop screen, never an external one (default on)
 EOF
     ;;
     gui|dashboard|ui) cat <<'EOF'

@@ -11,6 +11,10 @@
 - **`perch set login on|off`** opens Perch in the menu bar at login. The panel has the same switch, and `perch doctor` reports it.
 - **`perch setup` and `install.sh` ask about it** at the end. Scripts and other non-interactive runs are never asked.
 
+### Added — the panel stays on the laptop screen
+- **Perch's panel opens on the laptop's own screen**, even when you click its icon on an external monitor. On by default; turn it off with `perch set laptop off` or the switch in the panel. If the lid is closed, it opens where you click.
+- The panel scrolls when it's taller than the screen.
+
 ### Added — the menu bar watches your internet connection
 - **Connection status** in the panel: online, offline, VPN on but no internet, or sign-in needed, with the network type (Wi-Fi, Ethernet, VPN). Any problem also shows in the menu bar.
 - **Alerts** when the internet drops and when it returns, with a quiet chime. Each has its own switch. A single missed check doesn't alert, and neither does the first 20 seconds after launch or wake.
